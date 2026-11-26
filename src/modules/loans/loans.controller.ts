@@ -7,6 +7,7 @@ import {
   isNull,
   lt,
   or,
+  notInArray,
   sql,
   type SQL,
 } from "drizzle-orm";
@@ -15,6 +16,7 @@ import { Response } from "express";
 import { db } from "../../config/db.js";
 import { installments } from "../../db/schema/installments.js";
 import { loans } from "../../db/schema/loans.js";
+import { paymentVouchers } from "../../db/schema/payment-vouchers.js";
 import { payments } from "../../db/schema/payments.js";
 import { users } from "../../db/schema/users.js";
 import { AuthRequest } from "../../middleware/auth.middleware.js";
@@ -140,10 +142,11 @@ const attachParticipantAvatars = async <T extends Record<string, unknown>>(loans
   const signedParticipants = await attachSignedUrls(participants, "avatarUrl", "avatars");
   let pIdx = 0;
   return loansData.map((loan) => {
-    const newLoan = { ...loan };
-    if (newLoan.client) (newLoan as any).client = signedParticipants[pIdx++];
-    if (newLoan.investor) (newLoan as any).investor = signedParticipants[pIdx++];
-    return newLoan;
+    return {
+      ...loan,
+      ...(Boolean(loan.client) && { client: signedParticipants[pIdx++] }),
+      ...(Boolean(loan.investor) && { investor: signedParticipants[pIdx++] }),
+    };
   });
 };
 
@@ -657,18 +660,21 @@ export const getLoanBundle = async (
       return;
     }
 
-    const [loanInstallments] = await Promise.all([
+    const [loanInstallments, [pending]] = await Promise.all([
       db
         .select()
         .from(installments)
         .where(eq(installments.loanId, loanId))
         .orderBy(installments.installmentNumber)
         .limit(200),
+      db.select({ count: sql<number>`count(*)::int` }).from(paymentVouchers)
+        .where(and(eq(paymentVouchers.loanId, loanId), eq(paymentVouchers.status, "pending_investor_review"), isNull(paymentVouchers.deletedAt))),
     ]);
 
     sendSuccess(res, 200, "Bundle de préstamo obtenido", {
       loan,
       installments: loanInstallments,
+      pendingInvestorVouchers: pending.count,
     });
   } catch (error) {
     sendError(res, 500, "Error al obtener bundle del préstamo", error);
@@ -690,7 +696,7 @@ export const getSummary = async (
           totalDebt: sql<string>`sum(${loans.totalDebt})`,
         })
         .from(loans)
-        .where(eq(loans.clientId, user.id));
+        .where(and(eq(loans.clientId, user.id), isNull(loans.deletedAt), notInArray(loans.status, ["rejected", "deleted"])));
 
       const [nextPayment] = await db
         .select()
@@ -735,7 +741,7 @@ export const getSummary = async (
         .where(
           and(
             eq(loans.investorId, user.id),
-            eq(loans.status, "paid"),
+            isNull(loans.deletedAt),
             eq(payments.status, "confirmed"),
             isNull(payments.deletedAt),
           ),
@@ -1240,8 +1246,8 @@ export const rejectLoan = async (
         return;
       }
     } else if (isAdminOrOwner(user)) {
-      if (loan.status === "paid") {
-        sendError(res, 400, "No se puede rechazar un préstamo pagado");
+      if (!["draft", "pending_investor_review", "pending_admin_review", "rejected"].includes(loan.status)) {
+        sendError(res, 400, "El préstamo ya no está en revisión");
         return;
       }
 
@@ -1267,8 +1273,13 @@ export const rejectLoan = async (
         observation: observation || null,
         updatedAt: new Date(),
       })
-      .where(eq(loans.id, id))
+      .where(and(eq(loans.id, id), eq(loans.status, loan.status), isNull(loans.deletedAt)))
       .returning();
+
+    if (!updated) {
+      sendError(res, 409, "El estado del préstamo cambió durante la revisión");
+      return;
+    }
 
     await logAudit({
       userId: user.id,
@@ -1322,7 +1333,7 @@ export const getLoanTransactions = async (
         investorId: loans.investorId,
       })
       .from(loans)
-      .where(eq(loans.id, loanId))
+      .where(and(eq(loans.id, loanId), isNull(loans.deletedAt), notInArray(loans.status, ["deleted"])))
       .limit(1);
 
     if (!loan) {
@@ -1383,7 +1394,9 @@ export const getLoanTransactions = async (
         typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload;
       return {
         type: row.type,
-        ...payload,
+        ...Object.fromEntries(Object.entries(payload).map(([key, value]) => [
+          key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()), value,
+        ])),
         date: row.date,
         evidenceUrl: payload.evidence_url || payload.evidenceUrl,
       };

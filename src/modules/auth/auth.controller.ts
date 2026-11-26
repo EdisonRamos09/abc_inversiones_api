@@ -168,6 +168,10 @@ export const register = async (
         phone_confirm: !!phone,
       });
 
+    if (authError?.code === "email_exists" || authError?.code === "user_already_exists") {
+      sendError(res, 409, "Ya existe un usuario con ese correo");
+      return;
+    }
     if (authError) {
       sendError(res, 400, "Error en Supabase Auth", authError.message);
       return;

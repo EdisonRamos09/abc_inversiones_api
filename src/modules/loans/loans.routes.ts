@@ -74,7 +74,7 @@ router.patch("/:id", authenticate, authorize(["admin"]), controller.updateLoan);
  * @desc    Aprobar un préstamo. Si es Inversionista, pasa a revisión de Admin. Si es Admin, activa el préstamo y genera cuotas.
  * @access  Private
  */
-router.patch("/:id/approve", authenticate, controller.approveLoan);
+router.patch("/:id/approve", authenticate, authorize(["admin", "investor"]), controller.approveLoan);
 
 /**
  * @route   PATCH /api/v1/loans/:id/reject

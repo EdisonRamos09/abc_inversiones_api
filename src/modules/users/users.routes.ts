@@ -1,3 +1,5 @@
+import { UUIDParam } from "../../utils/validation.util.js";
+import { sendError } from "../../utils/response.util.js";
 import { Router } from "express";
 import * as controller from "./users.controller.js";
 import { authenticate } from "../../middleware/auth.middleware.js";
@@ -48,7 +50,13 @@ router.post("/", authenticate, authorize(["admin"]), controller.createUser);
  * @desc    Obtener información detallada de un usuario por ID (Solo Admin)
  * @access  Private (Admin, Owner)
  */
-router.get("/:id", authenticate, authorize(["admin"]), controller.getUserById);
+router.get("/:id", authenticate, authorize(["admin"]), (req, res, next) => {
+  if (!UUIDParam.safeParse(req.params).success) {
+    sendError(res, 400, "ID de usuario inválido");
+    return;
+  }
+  next();
+}, controller.getUserById);
 
 /**
  * @route   POST /api/v1/users/:id/auth-account

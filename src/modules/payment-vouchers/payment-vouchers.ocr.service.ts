@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { createWorker } from "tesseract.js";
 import vision from "@google-cloud/vision";
 import { env } from "../../config/env.js";
 
@@ -9,7 +12,7 @@ export interface VoucherOcrExtractedData {
 }
 
 export interface VoucherOcrResult {
-  provider: "google-vision";
+  provider: "google-vision" | "tesseract";
   rawText: string;
   extracted: VoucherOcrExtractedData;
   warnings: string[];
@@ -73,7 +76,7 @@ const toIsoDateParts = (
   rawYear: number,
 ): string | null => {
   const year = rawYear < 100 ? 2000 + rawYear : rawYear;
-  if (day < 1 || day > 31 || month < 1 || month > 12) return null;
+  if (day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate() || month < 1 || month > 12) return null;
 
   return `${year.toString().padStart(4, "0")}-${month.toString().padStart(2, "0")}-${day.toString().padStart(2, "0")}`;
 };
@@ -96,31 +99,16 @@ const normalizeAmount = (rawValue: string): string | null => {
 
   if (!value) return null;
 
-  const lastComma = value.lastIndexOf(",");
-  const lastDot = value.lastIndexOf(".");
-  const decimalSeparatorIndex = Math.max(lastComma, lastDot);
-
-  if (decimalSeparatorIndex === -1) {
-    const digitsOnly = value.replace(/[^\d]/g, "");
-    return digitsOnly ? digitsOnly : null;
-  }
-
-  const integerPart = value
-    .slice(0, decimalSeparatorIndex)
-    .replace(/[^\d]/g, "");
-  const decimalPart = value
-    .slice(decimalSeparatorIndex + 1)
-    .replace(/[^\d]/g, "");
-
-  if (!integerPart || !decimalPart) return null;
-
-  return `${integerPart}.${decimalPart.slice(0, 2)}`;
+  const compact = value.replace(/\s/g, "");
+  const decimal = compact.match(/[.,](\d{2})$/);
+  const whole = (decimal ? compact.slice(0, -3) : compact).replace(/[.,]/g, "");
+  return whole + "." + (decimal?.[1] ?? "00");
 };
 
 const extractAmount = (text: string): string | null => {
   const labeledPatterns = [
-    /(?:importe|monto|monto\s+recibido|total|deposito|dep[oó]sito|importe\s+depositado)\s*[:-]?\s*(?:s\/.?|s\/|soles|usd|us\$|\$)?\s*(\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})|\d+(?:[.,]\d{2}))/i,
-    /(?:s\/.?|s\/|soles|usd|us\$|\$)\s*(\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})|\d+(?:[.,]\d{2}))/i,
+    /(?:importe|monto|monto\s+recibido|total|deposito|dep[oó]sito|importe\s+depositado)\s*[:-]?\s*(?:s\/\.?|soles|usd|us\$|\$)?\s*((?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{2})?(?![\d.,]\d))/i,
+    /(?:s\/\.?|soles|usd|us\$|\$)\s*((?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{2})?(?![\d.,]\d))/i,
   ];
 
   for (const pattern of labeledPatterns) {
@@ -136,7 +124,7 @@ const extractAmount = (text: string): string | null => {
 const extractOperationId = (text: string): string | null => {
   const labeledPatterns = [
     /(?:n(?:[°ºo]\.?)?\s*ope(?:raci[oó]n)?|nro\.?\s*ope(?:raci[oó]n)?|n[úu]mero\s*de\s*ope(?:raci[oó]n)?|operaci[oó]n|operation\s*id|c[oó]digo\s*de\s*operaci[oó]n)\s*[:#.-]?\s*([A-Z0-9][A-Z0-9\s-]{5,}?)(?=\s*(?:[-–—]+\s*)?(?:importe|monto|fecha|hora|nombre|cta|cuenta|dep[oó]sito)\b|$)/i,
-    /(?:voucher|constancia|transacci[oó]n)\s*[:#.-]?\s*([A-Z0-9][A-Z0-9\s-]{5,}?)(?=\s*(?:[-–—]+\s*)?(?:importe|monto|fecha|hora|nombre|cta|cuenta|deposito|dep[oó]sito)\b|$)/i,
+    /(?:nro\.?\s+de\s+referencia|voucher|constancia|transacci[oó]n)\s*[:#.-]?\s*([A-Z0-9][A-Z0-9\s-]{5,}?)(?=\s*(?:[-–—]+\s*)?(?:importe|monto|fecha|hora|nombre|cta|cuenta|deposito|dep[oó]sito)\b|$)/i,
   ];
 
   for (const pattern of labeledPatterns) {
@@ -228,8 +216,9 @@ const extractBank = (text: string): string | null => {
   const bankPatterns: Array<{ bank: SupportedBank; pattern: RegExp }> = [
     {
       bank: "BCP",
-      pattern: /\b(?:BCP|BANCO\s+DE\s+CREDITO|BANCO\s+DE\s+CR[EE]DITO)\b/i,
+      pattern: /\b(?:BCP|BANCO\s+DE\s+CR[ÉE]DITO)\b/i,
     },
+    { bank: "BANBIF", pattern: /\bBANBIF\b/i },
     { bank: "INTERBANK", pattern: /\b(?:INTERBANK|INTER\s+BANK)\b/i },
     {
       bank: "BBVA",
@@ -296,15 +285,9 @@ const buildWarnings = (
   return warnings;
 };
 
-export const analyzeVoucherImage = async (
-  buffer: Buffer,
-  mimeType: string,
-): Promise<VoucherOcrResult> => {
-  if (!env.OCR_ENABLED) {
-    throw new Error("El OCR está deshabilitado en este entorno");
-  }
-
+const analyzeWithVision = async (buffer: Buffer, mimeType: string): Promise<VoucherOcrResult> => {
   const client = getVisionClient();
+  await client.initialize();
   const [result] = await client.documentTextDetection({
     image: {
       content: buffer.toString("base64"),
@@ -323,7 +306,7 @@ export const analyzeVoucherImage = async (
   const extracted = extractVoucherDataFromText(rawText);
 
   return {
-    provider: env.OCR_PROVIDER,
+    provider: "google-vision",
     rawText,
     extracted,
     warnings: buildWarnings(rawText, extracted),
@@ -333,4 +316,40 @@ export const analyzeVoucherImage = async (
       averageConfidence: collectConfidence(result.fullTextAnnotation?.pages),
     },
   };
+};
+
+const modelDirectory = dirname(createRequire(import.meta.url).resolve("@tesseract.js-data/eng"));
+let localOcrBusy = false;
+
+export const analyzeVoucherImage = async (buffer: Buffer, mimeType: string): Promise<VoucherOcrResult> => {
+  if (!env.OCR_ENABLED) throw new Error("OCR deshabilitado");
+  if (env.OCR_PROVIDER === "google-vision") {
+    try {
+      return await analyzeWithVision(buffer, mimeType);
+    } catch {
+      // El modelo instalado permite seguir leyendo comprobantes sin acceso al proveedor remoto.
+    }
+  }
+  if (localOcrBusy) throw new Error("OCR local ocupado");
+  localOcrBusy = true;
+  try {
+    const worker = await createWorker("eng", 1, {
+      langPath: join(modelDirectory, "4.0.0_best_int"),
+      cacheMethod: "none",
+      errorHandler: () => { /* El trabajo rechazado se maneja en el controlador. */ },
+    });
+    try {
+      const { data } = await worker.recognize(buffer);
+      const rawText = normalizeSpaces(data.text);
+      const extracted = extractVoucherDataFromText(rawText);
+      return {
+        provider: "tesseract", rawText, extracted, warnings: buildWarnings(rawText, extracted),
+        meta: { mimeType, pages: 1, averageConfidence: data.confidence / 100 },
+      };
+    } finally {
+      await worker.terminate();
+    }
+  } finally {
+    localOcrBusy = false;
+  }
 };

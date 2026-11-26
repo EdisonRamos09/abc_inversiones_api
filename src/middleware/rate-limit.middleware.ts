@@ -18,17 +18,11 @@ const CLEANUP_INTERVAL_MS = 60_000;
 const buckets = new Map<string, RateLimitEntry>();
 const isTest = process.env.NODE_ENV === "test" || process.env.VITEST === "true";
 
-// TODO: Re-enable rate limiting after production testing is complete
-const RATE_LIMIT_DISABLED = true;
+const RATE_LIMIT_DISABLED = process.env.NODE_ENV === "test" && process.env.RATE_LIMIT_DISABLED === "true";
 
 const getClientKey = (req: Request): string => {
-  const forwardedFor = req.headers["x-forwarded-for"];
-  const forwardedIp = Array.isArray(forwardedFor)
-    ? forwardedFor[0]
-    : forwardedFor?.split(",")[0];
-
   const path = req.originalUrl?.split("?")[0] ?? req.path;
-  return `${req.method}:${path}:${forwardedIp?.trim() || req.ip || req.socket.remoteAddress || "unknown"}`;
+  return `${req.method}:${path}:${req.ip || req.socket.remoteAddress || "unknown"}`;
 };
 
 const cleanupExpiredBuckets = (): void => {
@@ -69,7 +63,7 @@ const startCleanupTimer = (): void => {
 export const rateLimit = (options: RateLimitOptions) => {
   startCleanupTimer();
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (isTest || RATE_LIMIT_DISABLED) {
+    if (RATE_LIMIT_DISABLED) {
       next();
       return;
     }

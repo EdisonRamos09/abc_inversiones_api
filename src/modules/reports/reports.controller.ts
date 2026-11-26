@@ -164,6 +164,10 @@ export const getInvestorPortfolio = async (
         expectedRevenue: sql<string>`COALESCE(sum(${loans.totalDebt}) FILTER (WHERE ${loans.status} = 'active'), 0)`,
         activeLoans: sql<number>`count(*) FILTER (WHERE ${loans.status} = 'active')`,
         paidLoans: sql<number>`count(*) FILTER (WHERE ${loans.status} = 'paid')`,
+        overdueLoans: sql<number>`count(*) FILTER (WHERE ${loans.status} = 'defaulted' OR EXISTS (
+          SELECT 1 FROM ${installments} WHERE ${installments.loanId} = ${loans.id}
+            AND ${installments.status} = 'overdue'
+        ))::int`,
         defaultedLoans: sql<number>`count(*) FILTER (WHERE ${loans.status} = 'defaulted')`,
       })
       .from(loans)

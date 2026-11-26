@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { Response } from "express";
 import path from "path";
 import { db } from "../../config/db.js";
@@ -308,7 +308,9 @@ export const getVouchers = async (
 
     conditions.push(sql`${paymentVouchers.deletedAt} IS NULL`);
 
-    if (status)
+    if (status === "awaiting_admin") {
+      conditions.push(inArray(paymentVouchers.status, ["pending_admin_review", "investor_approved"]));
+    } else if (status)
       conditions.push(
         eq(
           paymentVouchers.status,
@@ -343,7 +345,7 @@ export const getVouchers = async (
       .select()
       .from(paymentVouchers)
       .where(where)
-      .orderBy(desc(paymentVouchers.createdAt))
+      .orderBy(req.query.order === "asc" ? asc(paymentVouchers.createdAt) : desc(paymentVouchers.createdAt))
       .limit(limit)
       .offset(offset);
 

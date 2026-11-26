@@ -38,7 +38,7 @@ export const createVoucherSchema = z.strictObject({
   amount: z
     .string()
     .refine(
-      (val) => !isNaN(Number(val)) && Number(val) > 0,
+      (val) => Number.isFinite(Number(val)) && Number(val) > 0,
       "El monto debe ser positivo",
     ),
   operationId: operationIdSchema,
@@ -64,7 +64,7 @@ export const updateVoucherSchema = z.strictObject({
   amount: z
     .string()
     .refine(
-      (val) => !isNaN(Number(val)) && Number(val) > 0,
+      (val) => Number.isFinite(Number(val)) && Number(val) > 0,
       "El monto debe ser positivo",
     )
     .optional(),

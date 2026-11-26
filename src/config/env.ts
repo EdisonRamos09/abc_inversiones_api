@@ -12,8 +12,8 @@ const envSchema = z.object({
     .int()
     .positive()
     .default(900),
-  OCR_ENABLED: z.coerce.boolean().default(true),
-  OCR_PROVIDER: z.enum(["google-vision"]).default("google-vision"),
+  OCR_ENABLED: z.stringbool().default(true),
+  OCR_PROVIDER: z.enum(["google-vision", "tesseract"]).default("google-vision"),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   SUPABASE_URL: z.url({
     message: "La variable SUPABASE_URL debe ser una URL válida",

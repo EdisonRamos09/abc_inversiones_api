@@ -43,7 +43,7 @@ export const resolveAuthenticatedUser = async (
     return {
       user: null,
       status: 403,
-      message: "Usuario no encontrado o inactivo",
+      message: localUser ? "Cuenta desactivada" : "Usuario no encontrado",
     };
   }
 

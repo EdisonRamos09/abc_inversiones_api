@@ -6,10 +6,10 @@ export const createPaymentSchema = z.object({
   amount: z
     .string()
     .refine(
-      (val) => !isNaN(Number(val)) && Number(val) > 0,
+      (val) => Number.isFinite(Number(val)) && Number(val) > 0,
       "El monto debe ser positivo",
     ),
-  paymentDate: z.iso.datetime().optional(),
+  paymentDate: z.iso.datetime({ offset: true }).optional(),
   method: z.enum(["cash", "transfer", "deposit", "other"]).default("cash"),
   reference: z.string().optional(),
   observation: z.string().optional(),
@@ -19,11 +19,11 @@ export const updatePaymentSchema = z.strictObject({
   amount: z
     .string()
     .refine(
-      (val) => !isNaN(Number(val)) && Number(val) > 0,
+      (val) => Number.isFinite(Number(val)) && Number(val) > 0,
       "El monto debe ser positivo",
     )
     .optional(),
-  paymentDate: z.iso.datetime().optional(),
+  paymentDate: z.iso.datetime({ offset: true }).optional(),
   method: z.enum(["cash", "transfer", "deposit", "other"]).optional(),
   reference: z.string().optional().nullable(),
   observation: z.string().optional().nullable(),

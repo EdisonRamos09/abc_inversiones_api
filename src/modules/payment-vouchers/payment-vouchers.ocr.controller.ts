@@ -20,9 +20,7 @@ export const analyzeVoucherEvidence = async (
 
     const analysis = await analyzeVoucherImage(buffer, mimeType);
     sendSuccess(res, 200, "Imagen analizada correctamente", analysis);
-  } catch (error: unknown) {
-    const message =
-      error instanceof Error ? error.message : "Error al analizar la imagen";
-    sendError(res, 500, message, error);
+  } catch {
+    sendError(res, 503, "OCR no disponible. Puedes completar los datos del comprobante manualmente.");
   }
 };

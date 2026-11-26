@@ -145,31 +145,6 @@ const movePendingInvestorVouchersToAdminReviewInTransaction = async (
   return updated.length;
 };
 
-const movePendingInvestorVouchersToAdminReview = async (
-  investorId: string,
-): Promise<number> => {
-  const updated = await db
-    .update(paymentVouchers)
-    .set({
-      status: "pending_admin_review",
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(paymentVouchers.status, "pending_investor_review"),
-        sql`EXISTS (
-        SELECT 1
-        FROM ${loans}
-        WHERE ${loans.id} = ${paymentVouchers.loanId}
-          AND ${loans.investorId} = ${investorId}
-      )`,
-      ),
-    )
-    .returning({ id: paymentVouchers.id });
-
-  return updated.length;
-};
-
 export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const user = req.user!;
@@ -456,6 +431,7 @@ export const updateUser = async (
         .update(users)
         .set({
           ...updateData,
+          ...("active" in updateData && updateData.active === true && { deletedAt: null }),
           publicCode,
           updatedAt: new Date(),
         })
@@ -707,6 +683,11 @@ export const deleteUser = async (
 ): Promise<void> => {
   try {
     const id = req.params.id as string;
+
+    if (id === req.user!.id) {
+      sendError(res, 403, "No puedes eliminar tu propia cuenta");
+      return;
+    }
 
     const [targetUser] = await db
       .select()
